@@ -15,6 +15,9 @@
 * New `pjrt_buffer_delete()` frees a buffer's memory now, through
   `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
   the buffer, including serializing it in format version 3, is an error.
+* New `pjrt_buffer_adopt()` wraps memory that C code allocated in a CPU buffer
+  with no copy and hands it ownership, so that `pjrt_buffer_delete()` frees it
+  with no garbage collection.
 * A `dispatcher()`'s `compile` callback can return
   `uses_default_device = FALSE` to have an entry that fixes its own device
   served under any default device, instead of recompiled when it changes.

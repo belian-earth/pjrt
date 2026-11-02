@@ -1931,6 +1931,271 @@ func.func @main(%x: tensor<2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<2xf3
   })
 })
 
+describe("pjrt_buffer_adopt()", {
+  # 3 x 2 f32 in row-major order.
+  bytes <- writeBin(c(1, 2, 3, 4, 5, 6), raw(), size = 4L)
+  matrix_3x2 <- matrix(c(1, 3, 5, 2, 4, 6), 3L, 2L)
+  deleted <- "called on deleted or donated buffer"
+  release <- impl_test_adopted_release()
+  adopt <- function(mem = impl_test_adopted_alloc(bytes), size = length(bytes), shape = c(3L, 2L)) {
+    pjrt_buffer_adopt(mem, size, release, "f32", shape, device = "cpu")
+  }
+  # A release can run on an XLA thread, so a block can go just after a delete.
+  expect_released <- function(live) {
+    deadline <- Sys.time() + 10
+    while (impl_test_adopted_live() > live && Sys.time() < deadline) {
+      Sys.sleep(0.001)
+    }
+    expect_identical(impl_test_adopted_live(), live)
+  }
+
+  it("aliases the memory and clears `mem`", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    mem <- impl_test_adopted_alloc(bytes)
+    address <- impl_test_address(mem)
+    buf <- adopt(mem)
+    expect_identical(impl_test_address(buf), address)
+    expect_identical(impl_test_address(mem), 0)
+    expect_null(impl_test_buffer_keepalive(buf))
+    expect_identical(shape(buf), c(3L, 2L))
+    expect_identical(as.character(elt_type(buf)), "f32")
+    expect_identical(as_raw(buf, row_major = TRUE), bytes)
+    expect_equal(as_array(buf), matrix_3x2)
+    pjrt_buffer_delete(buf)
+    expect_released(live)
+  })
+
+  it("aliases a scalar and an empty shape", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    for (data in list(bytes[1:4], raw(0))) {
+      mem <- impl_test_adopted_alloc(data)
+      address <- impl_test_address(mem)
+      buf <- adopt(mem, length(data), if (length(data)) integer() else 0L)
+      expect_identical(impl_test_address(buf), address)
+      expect_identical(as_raw(buf, row_major = TRUE), data)
+      pjrt_buffer_delete(buf)
+    }
+    expect_released(live)
+  })
+
+  it("is an input to an execution", {
+    skip_if(!is_cpu())
+    mlir <- r"(
+func.func @main(%x: tensor<3x2xf32>) -> tensor<3x2xf32> {
+  %out = stablehlo.add %x, %x : tensor<3x2xf32>
+  return %out : tensor<3x2xf32>
+}
+)"
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"), device = "cpu")
+    live <- impl_test_adopted_live()
+    buf <- adopt()
+    expect_equal(as_array(pjrt_execute(exec, buf)), 2 * matrix_3x2)
+    pjrt_buffer_delete(buf)
+    expect_released(live)
+  })
+
+  it("is consumed, and not written to, by a program that declares an alias on it", {
+    skip_if(!is_cpu())
+    mlir <- r"(
+func.func @main(%x: tensor<3x2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<3x2xf32> {
+  %out = stablehlo.add %x, %x : tensor<3x2xf32>
+  return %out : tensor<3x2xf32>
+}
+)"
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"), device = "cpu")
+    live <- impl_test_adopted_live()
+    mem <- impl_test_adopted_alloc(bytes)
+    address <- impl_test_address(mem)
+    buf <- adopt(mem)
+    out <- pjrt_execute(exec, buf)
+    expect_equal(as_array(out), 2 * matrix_3x2)
+    expect_false(impl_test_address(out) == address)
+    expect_error(as_array(buf), deleted)
+    expect_released(live)
+    expect_equal(as_array(out), 2 * matrix_3x2)
+  })
+
+  it("releases the memory on delete, once, with the handles still reachable", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    bufs <- lapply(1:100, function(i) adopt())
+    expect_identical(impl_test_adopted_live(), live + 100L)
+    for (buf in bufs) {
+      pjrt_buffer_delete(buf)
+      pjrt_buffer_delete(buf)
+    }
+    expect_released(live)
+    rm(bufs, buf)
+    gc()
+    expect_identical(impl_test_adopted_live(), live)
+  })
+
+  it("releases the memory through the finalizer", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    local({
+      buf <- adopt()
+      expect_identical(impl_test_adopted_live(), live + 1L)
+    })
+    gc()
+    expect_released(live)
+  })
+
+  it("outlives a running execution that reads it", {
+    skip_if(!is_cpu())
+    n <- 1000L
+    mlir <- gsub(
+      "TYPE",
+      sprintf("tensor<%1$dx%1$dxf32>", n),
+      "func.func @main(%x: TYPE) -> TYPE {
+         %out = stablehlo.dot_general %x, %x, contracting_dims = [1] x [0] : (TYPE, TYPE) -> TYPE
+         return %out : TYPE
+       }"
+    )
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"), device = "cpu")
+    data <- writeBin(stats::runif(n^2), raw(), size = 4L)
+    size <- length(data)
+    live <- impl_test_adopted_live()
+    run <- function() {
+      buf <- adopt(impl_test_adopted_alloc(data), size, c(n, n))
+      list(buf = buf, out = pjrt_execute(exec, buf))
+    }
+    first <- run()
+    want <- as_raw(first$out, row_major = TRUE)
+    pjrt_buffer_delete(first$buf)
+    expect_released(live)
+
+    # Deleted while running.
+    second <- run()
+    pjrt_buffer_delete(second$buf)
+    expect_identical(as_raw(second$out, row_major = TRUE), want)
+    expect_released(live)
+
+    # Dropped while running, with no delete.
+    out <- run()$out
+    gc()
+    expect_identical(as_raw(out, row_major = TRUE), want)
+    gc()
+    expect_released(live)
+  })
+
+  it("serializes as an ordinary buffer", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    buf <- adopt()
+    copy <- unserialize(serialize(buf, NULL))
+    pjrt_buffer_delete(buf)
+    expect_released(live)
+    expect_equal(as_array(copy), matrix_3x2)
+    expect_true(is.raw(impl_test_buffer_keepalive(copy)))
+  })
+
+  it("makes a deleted buffer refuse every use", {
+    skip_if(!is_cpu())
+    buf <- adopt()
+    pjrt_buffer_delete(buf)
+    expect_error(as_array(buf), deleted)
+    expect_error(shape(buf), deleted)
+    expect_error(serialize(buf, NULL), deleted)
+  })
+
+  it("gives no address for a deleted or donated buffer", {
+    skip_if(!is_cpu())
+    buf <- adopt()
+    pjrt_buffer_delete(buf)
+    expect_error(impl_test_address(buf), deleted)
+    mlir <- r"(
+func.func @main(%x: tensor<2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<2xf32> {
+  %out = stablehlo.add %x, %x : tensor<2xf32>
+  return %out : tensor<2xf32>
+}
+)"
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"), device = "cpu")
+    donated <- pjrt_buffer(c(1, 2), dtype = "f32")
+    pjrt_execute(exec, donated)
+    expect_error(impl_test_address(donated), deleted)
+  })
+
+  it("leaves the memory with `mem` when it refuses", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    mem <- impl_test_adopted_alloc(bytes)
+    address <- impl_test_address(mem)
+    expect_error(adopt(mem, shape = c(2L, 2L)), "holds 24 bytes but the shape needs 16")
+    expect_error(adopt(mem, size = 16), "holds 16 bytes but the shape needs 24")
+    expect_error(
+      pjrt_buffer_adopt(1, 24, release, "f32", c(3L, 2L), device = "cpu"),
+      "must be external pointers"
+    )
+    expect_error(
+      pjrt_buffer_adopt(mem, 24, 1, "f32", c(3L, 2L), device = "cpu"),
+      "must be external pointers"
+    )
+    expect_error(adopt(impl_test_adopted_offset(mem, 8L)), "must be aligned to 64 bytes")
+    expect_identical(impl_test_address(mem), address)
+    expect_identical(impl_test_adopted_live(), live + 1L)
+
+    # Still whole: adoption goes through once the arguments are right.
+    buf <- adopt(mem)
+    expect_equal(as_array(buf), matrix_3x2)
+    pjrt_buffer_delete(buf)
+    expect_error(adopt(mem), "null pointer")
+    expect_released(live)
+  })
+
+  it("leaves a refused block to its finalizer", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    local({
+      mem <- impl_test_adopted_alloc(bytes)
+      expect_error(adopt(mem, shape = c(2L, 2L)), "shape needs")
+    })
+    gc()
+    expect_released(live)
+  })
+
+  it("makes a copy by PJRT an error and leaves the memory with `mem`", {
+    skip_if(!is_cpu())
+    live <- impl_test_adopted_live()
+    mem <- impl_test_adopted_alloc(bytes)
+    address <- impl_test_address(mem)
+    device <- as_pjrt_device("cpu")
+    expect_error(
+      impl_test_client_buffer_adopt_copied(
+        client_from_device(device),
+        device,
+        mem,
+        length(bytes),
+        release,
+        c(3L, 2L),
+        "f32"
+      ),
+      "PJRT copied adopted memory"
+    )
+    expect_identical(impl_test_address(mem), address)
+    gc()
+    expect_identical(impl_test_adopted_live(), live + 1L)
+    rm(mem)
+    gc()
+    expect_released(live)
+  })
+
+  it("is CPU only", {
+    skip_if(is_cpu())
+    live <- impl_test_adopted_live()
+    mem <- impl_test_adopted_alloc(bytes)
+    expect_error(
+      pjrt_buffer_adopt(mem, length(bytes), release, "f32", c(3L, 2L)),
+      "Only a CPU client can adopt host memory"
+    )
+    rm(mem)
+    gc()
+    expect_released(live)
+  })
+})
+
 describe("PJRTBuffer", {
   it("is identical only to itself", {
     buf <- pjrt_buffer(c(1, 2, 3))
