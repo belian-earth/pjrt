@@ -1,3 +1,11 @@
+# pjrt 0.7.0.9101 (belian-earth build)
+
+pjrt 0.7.0 with two features proposed to r-xla/pjrt (#326, #327).
+
+* New `pjrt_buffer_delete()` frees a buffer's memory now, through
+  `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
+  the buffer, including serializing it in format version 3, is an error.
+
 # pjrt 0.7.0
 
 ## Breaking changes
