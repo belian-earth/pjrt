@@ -1793,6 +1793,144 @@ module @double_inplace {
   })
 })
 
+describe("pjrt_buffer_delete()", {
+  deleted <- "called on deleted or donated buffer"
+  double_mlir <- r"(
+func.func @main(%x: tensor<2xf32>) -> tensor<2xf32> {
+  %out = stablehlo.add %x, %x : tensor<2xf32>
+  return %out : tensor<2xf32>
+}
+)"
+
+  it("refuses every later use", {
+    buf <- pjrt_buffer(c(1, 2, 3), dtype = "f32")
+    pjrt_buffer_delete(buf)
+    expect_error(as_array(buf), deleted)
+    expect_error(as_array(buf, await = FALSE), deleted)
+    expect_error(as_raw(buf, row_major = TRUE), deleted)
+    expect_error(shape(buf), deleted)
+    expect_error(elt_type(buf), deleted)
+    expect_error(device(buf), deleted)
+    expect_error(is_ready(buf), deleted)
+    expect_error(await(buf), deleted)
+    expect_error(print(buf), deleted)
+    expect_error(copy_buffer(buf, default_platform()), deleted)
+  })
+
+  it("refuses metadata that was read before the delete", {
+    buf <- pjrt_buffer(c(1, 2, 3), dtype = "f32")
+    expect_identical(shape(buf), 3L)
+    expect_identical(as.character(elt_type(buf)), "f32")
+    pjrt_buffer_delete(buf)
+    expect_error(shape(buf), deleted)
+    expect_error(elt_type(buf), deleted)
+  })
+
+  it("refuses an input to an execution that ran on it before", {
+    exec <- pjrt_compile(pjrt_program(src = double_mlir, format = "mlir"))
+    x <- pjrt_buffer(c(1, 2), dtype = "f32")
+    expect_equal(as_array(pjrt_execute(exec, x)), array(c(2, 4), 2L))
+    pjrt_buffer_delete(x)
+    expect_error(pjrt_execute(exec, x), deleted)
+  })
+
+  it("deletes an execution's output and leaves its input", {
+    exec <- pjrt_compile(pjrt_program(src = double_mlir, format = "mlir"))
+    x <- pjrt_buffer(c(1, 2), dtype = "f32")
+    out <- pjrt_execute(exec, x)
+    pjrt_buffer_delete(out)
+    expect_error(as_array(out), deleted)
+    expect_equal(as_array(pjrt_execute(exec, x)), array(c(2, 4), 2L))
+  })
+
+  it("does nothing the second time", {
+    buf <- pjrt_buffer(c(1, 2, 3))
+    pjrt_buffer_delete(buf)
+    expect_null(pjrt_buffer_delete(buf))
+    expect_error(as_array(buf), deleted)
+  })
+
+  it("does nothing on a donated buffer", {
+    skip_if(!is_cpu())
+    mlir <- r"(
+func.func @main(%x: tensor<2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<2xf32> {
+  %out = stablehlo.add %x, %x : tensor<2xf32>
+  return %out : tensor<2xf32>
+}
+)"
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"), device = "cpu")
+    x <- pjrt_buffer(c(1, 2), dtype = "f32")
+    out <- pjrt_execute(exec, x)
+    pjrt_buffer_delete(x)
+    expect_equal(as_array(out), array(c(2, 4), 2L))
+  })
+
+  it("leaves a running execution correct", {
+    n <- 1000L
+    mlir <- gsub(
+      "TYPE",
+      sprintf("tensor<%1$dx%1$dxf32>", n),
+      "func.func @main(%x: TYPE) -> TYPE {
+         %out = stablehlo.dot_general %x, %x, contracting_dims = [1] x [0] : (TYPE, TYPE) -> TYPE
+         return %out : TYPE
+       }"
+    )
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"))
+    data <- matrix(stats::runif(n^2), n, n)
+    want <- as_raw(pjrt_execute(exec, pjrt_buffer(data, dtype = "f32")), row_major = TRUE)
+    x <- pjrt_buffer(data, dtype = "f32")
+    out <- pjrt_execute(exec, x)
+    pjrt_buffer_delete(x)
+    expect_identical(as_raw(out, row_major = TRUE), want)
+  })
+
+  it("leaves a read in flight correct", {
+    n <- 1000L
+    mlir <- gsub(
+      "TYPE",
+      sprintf("tensor<%1$dx%1$dxf32>", n),
+      "func.func @main(%x: TYPE) -> TYPE {
+         %out = stablehlo.dot_general %x, %x, contracting_dims = [1] x [0] : (TYPE, TYPE) -> TYPE
+         return %out : TYPE
+       }"
+    )
+    exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"))
+    x <- pjrt_buffer(matrix(stats::runif(n^2), n, n), dtype = "f32")
+    want <- as_array(pjrt_execute(exec, x))
+    out <- pjrt_execute(exec, x)
+    arr <- as_array(out, await = FALSE)
+    pjrt_buffer_delete(out)
+    expect_identical(await(arr), want)
+  })
+
+  it("reaches the finalizer", {
+    for (i in 1:50) {
+      pjrt_buffer_delete(pjrt_buffer(c(1, 2, 3)))
+    }
+    gc()
+    expect_equal(as_array(pjrt_buffer(c(1, 2))), array(c(1, 2), 2L))
+  })
+
+  it("makes serializing the buffer an error", {
+    buf <- pjrt_buffer(c(1, 2, 3))
+    pjrt_buffer_delete(buf)
+    expect_error(serialize(buf, NULL), deleted)
+    expect_error(serialize(list(a = 1, buf = buf), NULL), deleted)
+    path <- withr::local_tempfile(fileext = ".rds")
+    expect_error(saveRDS(buf, path), deleted)
+  })
+
+  it("deletes a buffer that was unserialized and not yet used", {
+    buf <- unserialize(serialize(pjrt_buffer(c(1, 2, 3)), NULL))
+    pjrt_buffer_delete(buf)
+    expect_error(as_array(buf), deleted)
+  })
+
+  it("rejects anything but a buffer", {
+    expect_error(pjrt_buffer_delete(1))
+  })
+})
+
 describe("PJRTBuffer", {
   it("is identical only to itself", {
     buf <- pjrt_buffer(c(1, 2, 3))

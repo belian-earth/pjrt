@@ -12,6 +12,9 @@
 
 ## New features
 
+* New `pjrt_buffer_delete()` frees a buffer's memory now, through
+  `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
+  the buffer, including serializing it in format version 3, is an error.
 * A `dispatcher()`'s `compile` callback can return
   `uses_default_device = FALSE` to have an entry that fixes its own device
   served under any default device, instead of recompiled when it changes.
@@ -42,6 +45,9 @@
   program with input/output aliasing, no longer leaks the executable.
 * Bugfix: a buffer donated to an execution is freed instead of leaking its
   PJRT handle.
+* Bugfix: executing a buffer that was donated to an earlier execution raises an
+  error instead of crashing R. `shape()` and `elt_type()` of such a buffer raise
+  the same error, whether or not they were read before the donation.
 * Bugfix: the `gesdd`, `syevd`, `geqrf` and `orgqr` custom calls raise an error
   for a matrix whose LAPACK workspace exceeds the int range, instead of
   passing LAPACK a garbage workspace size.
