@@ -113,8 +113,12 @@ impl_compile_options_create <- function(build_options) {
     .Call(`_pjrt_impl_compile_options_create`, build_options)
 }
 
-impl_client_program_compile <- function(client, device, program, compile_options) {
-    .Call(`_pjrt_impl_client_program_compile`, client, device, program, compile_options)
+impl_xla_map_options <- function() {
+    .Call(`_pjrt_impl_xla_map_options`)
+}
+
+impl_client_program_compile <- function(client, device, program, compile_options, xla_options, xla_map_options) {
+    .Call(`_pjrt_impl_client_program_compile`, client, device, program, compile_options, xla_options, xla_map_options)
 }
 
 impl_loaded_executable_device <- function(executable) {
@@ -317,12 +321,12 @@ get_svd_handler_cuda <- function() {
     .Call(`_pjrt_get_svd_handler_cuda`)
 }
 
-impl_tree_build <- function(x) {
-    .Call(`_pjrt_impl_tree_build`, x)
+impl_tree_build <- function(x, is_leaf = NULL) {
+    .Call(`_pjrt_impl_tree_build`, x, is_leaf)
 }
 
-impl_tree_build_flatten <- function(x) {
-    .Call(`_pjrt_impl_tree_build_flatten`, x)
+impl_tree_build_flatten <- function(x, is_leaf = NULL) {
+    .Call(`_pjrt_impl_tree_build_flatten`, x, is_leaf)
 }
 
 impl_tree_unflatten <- function(tree, x) {
@@ -379,6 +383,14 @@ impl_tree_repr <- function(tree) {
 
 impl_tree_diff <- function(a, b) {
     .Call(`_pjrt_impl_tree_diff`, a, b)
+}
+
+impl_register_tree_node <- function(cls, flatten, unflatten, repr) {
+    invisible(.Call(`_pjrt_impl_register_tree_node`, cls, flatten, unflatten, repr))
+}
+
+impl_unregister_tree_node <- function(cls) {
+    invisible(.Call(`_pjrt_impl_unregister_tree_node`, cls))
 }
 
 get_trsm_handler <- function() {

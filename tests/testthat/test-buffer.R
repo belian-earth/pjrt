@@ -1877,11 +1877,12 @@ func.func @main(%x: tensor<2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<2xf3
     )
     exec <- pjrt_compile(pjrt_program(src = mlir, format = "mlir"))
     data <- matrix(stats::runif(n^2), n, n)
-    want <- as_raw(pjrt_execute(exec, pjrt_buffer(data, dtype = "f32")), row_major = TRUE)
+    want <- as_array(pjrt_execute(exec, pjrt_buffer(data, dtype = "f32")))
     x <- pjrt_buffer(data, dtype = "f32")
     out <- pjrt_execute(exec, x)
     pjrt_buffer_delete(x)
-    expect_identical(as_raw(out, row_major = TRUE), want)
+    # see "leaves a read in flight correct" for the tolerance
+    expect_equal(as_array(out), want, tolerance = 1e-5)
   })
 
   it("leaves a read in flight correct", {
@@ -1900,7 +1901,9 @@ func.func @main(%x: tensor<2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<2xf3
     out <- pjrt_execute(exec, x)
     arr <- as_array(out, await = FALSE)
     pjrt_buffer_delete(out)
-    expect_identical(await(arr), want)
+    # XLA's CPU dot need not repeat bit for bit across runs; a read of freed
+    # memory would be far off, not a rounding step away
+    expect_equal(await(arr), want, tolerance = 1e-5)
   })
 
   it("reaches the finalizer", {
@@ -2063,20 +2066,22 @@ func.func @main(%x: tensor<3x2xf32> {tf.aliasing_output = 0 : i32}) -> tensor<3x
       list(buf = buf, out = pjrt_execute(exec, buf))
     }
     first <- run()
-    want <- as_raw(first$out, row_major = TRUE)
+    want <- as_array(first$out)
     pjrt_buffer_delete(first$buf)
     expect_released(live)
 
     # Deleted while running.
     second <- run()
     pjrt_buffer_delete(second$buf)
-    expect_identical(as_raw(second$out, row_major = TRUE), want)
+    # XLA's CPU dot need not repeat bit for bit across runs; a read of freed
+    # memory would be far off, not a rounding step away
+    expect_equal(as_array(second$out), want, tolerance = 1e-5)
     expect_released(live)
 
     # Dropped while running, with no delete.
     out <- run()$out
     gc()
-    expect_identical(as_raw(out, row_major = TRUE), want)
+    expect_equal(as_array(out), want, tolerance = 1e-5)
     gc()
     expect_released(live)
   })
