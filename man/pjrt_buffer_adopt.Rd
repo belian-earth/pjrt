@@ -2,13 +2,13 @@
 % Please edit documentation in R/buffer.R
 \name{pjrt_buffer_adopt}
 \alias{pjrt_buffer_adopt}
-\title{Adopt C Memory as a CPU Buffer}
+\title{Adopt C Memory as a Buffer}
 \usage{
 pjrt_buffer_adopt(mem, bytes, release, dtype, shape, device = NULL)
 }
 \arguments{
 \item{mem}{(external pointer)\cr
-The memory: \code{bytes} bytes aligned to 64 bytes, in row-major order.}
+The memory: \code{bytes} bytes in row-major order, on a CPU aligned to 64 bytes.}
 
 \item{bytes}{(\code{numeric(1)})\cr
 The size of \code{mem}, which must equal what \code{dtype} and \code{shape} need.}
@@ -23,21 +23,26 @@ The element type.}
 The dimensions.}
 
 \item{device}{(\code{NULL} | \code{PJRTDevice} | \code{character(1)})\cr
-A CPU device. See \code{\link[=pjrt_buffer]{pjrt_buffer()}} for the default.}
+The device. See \code{\link[=pjrt_buffer]{pjrt_buffer()}} for the default.}
 }
 \value{
 \code{PJRTBuffer}
 }
 \description{
-Wraps memory that C code allocated in a CPU \code{\link[=pjrt_buffer]{PJRTBuffer}} with
-no copy, and hands its ownership to the buffer. XLA reads the bytes where they
-are. As R's heap does not hold them, \code{\link[=pjrt_buffer_delete]{pjrt_buffer_delete()}} gives them back
-at once with no garbage collection, which a buffer from \code{\link[=pjrt_buffer]{pjrt_buffer()}}
-cannot do.
+Hands memory that C code allocated, and its ownership, to a
+\code{\link[=pjrt_buffer]{PJRTBuffer}}, without the copy into an R vector that
+\code{\link[=pjrt_buffer]{pjrt_buffer()}} makes.
 
-It is an error if PJRT would copy the memory instead of aliasing it, so a
-silent copy cannot happen. On any error \code{mem} still owns the memory and
-\code{release} is not called.
+On a CPU the buffer wraps the memory with no copy: XLA reads the bytes where
+they are. As R's heap does not hold them, \code{\link[=pjrt_buffer_delete]{pjrt_buffer_delete()}} gives them
+back at once with no garbage collection, which a buffer from \code{\link[=pjrt_buffer]{pjrt_buffer()}}
+cannot do. It is an error if PJRT would copy the memory instead of aliasing
+it, so a silent copy cannot happen.
+
+On another device the memory is copied to the device once and given back as
+soon as that copy is done.
+
+On any error \code{mem} still owns the memory and \code{release} is not called.
 }
 \section{Contract}{
 
@@ -47,9 +52,10 @@ to it.
 \item On success \code{mem} is cleared, so its finalizer must do nothing on a null
 address.
 \item XLA calls \code{release} once with the memory's address, when the last use of the
-memory ends: during \code{\link[=pjrt_buffer_delete]{pjrt_buffer_delete()}} or the buffer's finalizer, or
-later if an execution still reads it. It can run on an XLA thread, so it must
-not touch R.
+memory ends. On a CPU that is during \code{\link[=pjrt_buffer_delete]{pjrt_buffer_delete()}} or the
+buffer's finalizer, or later if an execution still reads it; on another
+device, when the copy to the device is done. It can run on an XLA thread, so
+it must not touch R.
 }
 }
 

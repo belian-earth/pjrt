@@ -1,3 +1,19 @@
+# pjrt 0.7.0.9101 (belian-earth build)
+
+pjrt 0.7.0 with two features proposed to r-xla/pjrt (#326, #327).
+
+* New `pjrt_buffer_delete()` frees a buffer's memory now, through
+  `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
+  the buffer, including serializing it in format version 3, is an error.
+* New `pjrt_buffer_adopt()` hands memory that C code allocated, and its
+  ownership, to a buffer without copying it into an R vector. A CPU buffer wraps
+  the memory with no copy, so that `pjrt_buffer_delete()` frees it with no
+  garbage collection; on another device the memory is copied to the device once
+  and freed as soon as that copy is done.
+* Bugfix: executing a buffer that was donated to an earlier execution raises an
+  error instead of crashing R. `shape()` and `elt_type()` of such a buffer raise
+  the same error, whether or not they were read before the donation.
+
 # pjrt 0.7.0
 
 ## Breaking changes
@@ -18,12 +34,6 @@
   data and a printer, which `flatten()` and the dispatcher recurse into.
 * `flatten()` and `build_tree()` take an `is_leaf` predicate, whose values are
   leaves rather than nodes, as with JAX's `tree_flatten(is_leaf = )`.
-* New `pjrt_buffer_delete()` frees a buffer's memory now, through
-  `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
-  the buffer, including serializing it in format version 3, is an error.
-* New `pjrt_buffer_adopt()` wraps memory that C code allocated in a CPU buffer
-  with no copy and hands it ownership, so that `pjrt_buffer_delete()` frees it
-  with no garbage collection.
 * A `dispatcher()`'s `compile` callback can return
   `uses_default_device = FALSE` to have an entry that fixes its own device
   served under any default device, instead of recompiled when it changes.
@@ -56,9 +66,6 @@
   program with input/output aliasing, no longer leaks the executable.
 * Bugfix: a buffer donated to an execution is freed instead of leaking its
   PJRT handle.
-* Bugfix: executing a buffer that was donated to an earlier execution raises an
-  error instead of crashing R. `shape()` and `elt_type()` of such a buffer raise
-  the same error, whether or not they were read before the donation.
 * Bugfix: the `gesdd`, `syevd`, `geqrf` and `orgqr` custom calls raise an error
   for a matrix whose LAPACK workspace exceeds the int range, instead of
   passing LAPACK a garbage workspace size.

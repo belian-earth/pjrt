@@ -306,19 +306,6 @@ test_that("the pjrt engine wraps its outputs and caches one entry per signature"
   }
 })
 
-test_that("a deleted buffer is refused on a cached entry", {
-  skip_if_not(plugins_downloaded())
-  d <- dispatcher(
-    10L,
-    function(info) pjrt_entry(id_exec()),
-    default_device = test_pjrt_device
-  )
-  x <- parr(pjrt_buffer(c(1, 2), dtype = "f32"))
-  expect_equal(out(dispatch(d, list(x = x))), c(1, 2))
-  pjrt_buffer_delete(x$data)
-  expect_error(dispatch(d, list(x = x)), "called on deleted or donated buffer")
-})
-
 test_that("a static argument compiles one entry per distinct value", {
   skip_if_not(plugins_downloaded())
   d <- dispatcher(

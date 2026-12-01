@@ -730,46 +730,6 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
-// impl_test_adopted_offset
-SEXP impl_test_adopted_offset(SEXP mem, int offset);
-RcppExport SEXP _pjrt_impl_test_adopted_offset(SEXP memSEXP, SEXP offsetSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type mem(memSEXP);
-    Rcpp::traits::input_parameter< int >::type offset(offsetSEXP);
-    rcpp_result_gen = Rcpp::wrap(impl_test_adopted_offset(mem, offset));
-    return rcpp_result_gen;
-END_RCPP
-}
-// impl_test_address
-double impl_test_address(SEXP x);
-RcppExport SEXP _pjrt_impl_test_address(SEXP xSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
-    rcpp_result_gen = Rcpp::wrap(impl_test_address(x));
-    return rcpp_result_gen;
-END_RCPP
-}
-// impl_test_client_buffer_adopt_copied
-SEXP impl_test_client_buffer_adopt_copied(Rcpp::XPtr<rpjrt::PJRTClient> client, Rcpp::XPtr<rpjrt::PJRTDevice> device, SEXP mem, double bytes, SEXP release, std::vector<int64_t> dims, std::string dtype);
-RcppExport SEXP _pjrt_impl_test_client_buffer_adopt_copied(SEXP clientSEXP, SEXP deviceSEXP, SEXP memSEXP, SEXP bytesSEXP, SEXP releaseSEXP, SEXP dimsSEXP, SEXP dtypeSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< Rcpp::XPtr<rpjrt::PJRTClient> >::type client(clientSEXP);
-    Rcpp::traits::input_parameter< Rcpp::XPtr<rpjrt::PJRTDevice> >::type device(deviceSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type mem(memSEXP);
-    Rcpp::traits::input_parameter< double >::type bytes(bytesSEXP);
-    Rcpp::traits::input_parameter< SEXP >::type release(releaseSEXP);
-    Rcpp::traits::input_parameter< std::vector<int64_t> >::type dims(dimsSEXP);
-    Rcpp::traits::input_parameter< std::string >::type dtype(dtypeSEXP);
-    rcpp_result_gen = Rcpp::wrap(impl_test_client_buffer_adopt_copied(client, device, mem, bytes, release, dims, dtype));
-    return rcpp_result_gen;
-END_RCPP
-}
 // impl_loaded_executable_aliases
 Rcpp::List impl_loaded_executable_aliases(Rcpp::XPtr<rpjrt::PJRTLoadedExecutable> executable);
 RcppExport SEXP _pjrt_impl_loaded_executable_aliases(SEXP executableSEXP) {
@@ -1219,9 +1179,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_pjrt_impl_test_adopted_alloc", (DL_FUNC) &_pjrt_impl_test_adopted_alloc, 1},
     {"_pjrt_impl_test_adopted_release", (DL_FUNC) &_pjrt_impl_test_adopted_release, 0},
     {"_pjrt_impl_test_adopted_live", (DL_FUNC) &_pjrt_impl_test_adopted_live, 0},
-    {"_pjrt_impl_test_adopted_offset", (DL_FUNC) &_pjrt_impl_test_adopted_offset, 2},
-    {"_pjrt_impl_test_address", (DL_FUNC) &_pjrt_impl_test_address, 1},
-    {"_pjrt_impl_test_client_buffer_adopt_copied", (DL_FUNC) &_pjrt_impl_test_client_buffer_adopt_copied, 7},
     {"_pjrt_impl_loaded_executable_aliases", (DL_FUNC) &_pjrt_impl_loaded_executable_aliases, 1},
     {"_pjrt_impl_loaded_executable_execute", (DL_FUNC) &_pjrt_impl_loaded_executable_execute, 3},
     {"_pjrt_impl_client_buffer_from_integer", (DL_FUNC) &_pjrt_impl_client_buffer_from_integer, 5},

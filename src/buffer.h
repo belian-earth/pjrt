@@ -109,8 +109,8 @@ class PJRTBuffer {
   std::vector<int64_t> cached_dims_;
   PJRT_Device* cached_device_ = nullptr;
   void cache_meta();
-  void read_meta();
   PJRTEvent ready_event();
+  void read_meta();
   // Returns this->buffer, raising an R-level error if the underlying
   // PJRT handle has been invalidated by deletion or donation. Used by every
   // method that hands `this->buffer` to a PJRT C API call, so that operating

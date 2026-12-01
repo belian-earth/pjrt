@@ -253,18 +253,6 @@ impl_test_adopted_live <- function() {
     .Call(`_pjrt_impl_test_adopted_live`)
 }
 
-impl_test_adopted_offset <- function(mem, offset) {
-    .Call(`_pjrt_impl_test_adopted_offset`, mem, offset)
-}
-
-impl_test_address <- function(x) {
-    .Call(`_pjrt_impl_test_address`, x)
-}
-
-impl_test_client_buffer_adopt_copied <- function(client, device, mem, bytes, release, dims, dtype) {
-    .Call(`_pjrt_impl_test_client_buffer_adopt_copied`, client, device, mem, bytes, release, dims, dtype)
-}
-
 impl_loaded_executable_aliases <- function(executable) {
     .Call(`_pjrt_impl_loaded_executable_aliases`, executable)
 }

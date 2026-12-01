@@ -460,7 +460,8 @@ std::unique_ptr<std::vector<T>> copy_r_data_to_vec(SEXP data) {
 // exactly as long as the PJRTBuffer XPtr is reachable AND accounts for its
 // memory. Every CPU buffer-creation path funnels through here, so no CPU
 // buffer's host storage is invisible to R's GC, with one exception on request:
-// pjrt_buffer_adopt() takes memory that C code owns (see adopt_buffer()).
+// pjrt_buffer_adopt() takes memory that C code owns (see
+// impl_client_buffer_adopt()).
 //
 // We use kMutableZeroCopy rather than kImmutableZeroCopy because the buffer may
 // later be donated to pjrt_execute() as an aliased output, which the immutable
@@ -690,35 +691,34 @@ SEXP impl_client_buffer_from_raw(Rcpp::XPtr<rpjrt::PJRTClient> client,
   }
 }
 
-// Adopt host memory that C code owns as a read-only CPU buffer, with no copy.
-// `mem` is an external pointer to `bytes` bytes, aligned to kCpuBufferAlign,
-// holding `dims` of `dtype` in row-major order. `release` is an external
-// pointer holding a C function `void (*)(void *)`.
-//
-// This is the exception to make_cpu_buffer(): no RAWSXP backs the buffer, so
-// R's GC neither sees the memory nor has to run for it to go. On success the
-// buffer owns the memory and `mem` is cleared, so its finalizer must treat a
-// null address as nothing to do. On any error `mem` keeps the memory and
+// Adopt host memory that C code owns: hand it, and its ownership, to a buffer.
+// `mem` is an external pointer to `bytes` bytes holding `dims` of `dtype` in
+// row-major order. `release` is an external pointer holding a C function
+// `void (*)(void *)`. On success `mem` is cleared, so its finalizer must treat
+// a null address as nothing to do. On any error `mem` keeps the memory and
 // `release` is not called.
 //
-// XLA calls `release` once, when the last use of the storage ends: inside
-// PJRT_Buffer_Delete or PJRT_Buffer_Destroy, or later on an XLA thread if an
-// execution still reads it. So `release` must not touch R. The release follows
-// XLA's own count of the storage's users, so impl_loaded_executable_execute()
-// has nothing to pin and the buffer has no keepalive.
+// On a CPU the buffer is the memory, read-only, with no copy. This is the
+// exception to make_cpu_buffer(): no RAWSXP backs the buffer, so R's GC neither
+// sees the memory nor has to run for it to go. XLA calls `release` once, when
+// the last use of the storage ends: inside PJRT_Buffer_Delete or
+// PJRT_Buffer_Destroy, or later on an XLA thread if an execution still reads
+// it. The release follows XLA's own count of the storage's users, so
+// impl_loaded_executable_execute() has nothing to pin and the buffer has no
+// keepalive. kImmutableZeroCopy, not make_cpu_buffer()'s kMutableZeroCopy,
+// because nothing may write here. XLA silently copies memory that fails its
+// zero-copy gate (it needs kCpuBufferAlign), which would hide a defect behind a
+// cost, so a copy is an error.
 //
-// kImmutableZeroCopy, not make_cpu_buffer()'s kMutableZeroCopy, because nothing
-// may write here. XLA silently copies memory that fails its zero-copy gate,
-// which would hide a defect behind a cost, so a copy is an error.
-static SEXP adopt_buffer(Rcpp::XPtr<rpjrt::PJRTClient> client,
-                         Rcpp::XPtr<rpjrt::PJRTDevice> device, SEXP mem,
-                         double bytes, SEXP release,
-                         const std::vector<int64_t> &dims,
-                         const std::string &dtype,
-                         PJRT_HostBufferSemantics semantics) {
-  if (!client->is_cpu()) {
-    Rcpp::stop("Only a CPU client can adopt host memory.");
-  }
+// On another device the memory is copied to the device once, as
+// create_buffer_from_array_async_no_convert() copies an R vector, and XLA calls
+// `release` when that copy is done. Either way `release` can run on an XLA
+// thread, so it must not touch R.
+// [[Rcpp::export()]]
+SEXP impl_client_buffer_adopt(Rcpp::XPtr<rpjrt::PJRTClient> client,
+                              Rcpp::XPtr<rpjrt::PJRTDevice> device, SEXP mem,
+                              double bytes, SEXP release,
+                              std::vector<int64_t> dims, std::string dtype) {
   if (TYPEOF(mem) != EXTPTRSXP || TYPEOF(release) != EXTPTRSXP) {
     Rcpp::stop("`mem` and `release` must be external pointers.");
   }
@@ -728,7 +728,8 @@ static SEXP adopt_buffer(Rcpp::XPtr<rpjrt::PJRTClient> client,
   if (data == nullptr || release_fn == nullptr) {
     Rcpp::stop("`mem` or `release` is a null pointer.");
   }
-  if (reinterpret_cast<std::uintptr_t>(data) % kCpuBufferAlign != 0) {
+  const bool cpu = client->is_cpu();
+  if (cpu && reinterpret_cast<std::uintptr_t>(data) % kCpuBufferAlign != 0) {
     Rcpp::stop("`mem` must be aligned to %d bytes.",
                static_cast<int>(kCpuBufferAlign));
   }
@@ -739,12 +740,15 @@ static SEXP adopt_buffer(Rcpp::XPtr<rpjrt::PJRTClient> client,
     Rcpp::stop("`mem` holds %.0f bytes but the shape needs %.0f.", bytes, need);
   }
 
-  auto result = client->buffer_from_host_async(data, dims, std::nullopt, type,
-                                               device->device, semantics);
+  auto result = client->buffer_from_host_async(
+      data, dims, std::nullopt, type, device->device,
+      cpu ? PJRT_HostBufferSemantics_kImmutableZeroCopy
+          : PJRT_HostBufferSemantics_kImmutableUntilTransferCompletes);
   if (!result.event) {
     Rcpp::stop("PJRT gave no done_with_host_buffer event.");
   }
-  if (result.buffer->address() != reinterpret_cast<std::uintptr_t>(data)) {
+  if (cpu &&
+      result.buffer->address() != reinterpret_cast<std::uintptr_t>(data)) {
     // XLA can read `mem` until the event, and `mem` still owns it.
     result.event->await();
     Rcpp::stop("PJRT copied adopted memory instead of aliasing it.");
@@ -756,15 +760,6 @@ static SEXP adopt_buffer(Rcpp::XPtr<rpjrt::PJRTClient> client,
       [data, release_fn](PJRT_Error * /*error*/) { release_fn(data); });
   R_ClearExternalPtr(mem);
   return buffer;
-}
-
-// [[Rcpp::export()]]
-SEXP impl_client_buffer_adopt(Rcpp::XPtr<rpjrt::PJRTClient> client,
-                              Rcpp::XPtr<rpjrt::PJRTDevice> device, SEXP mem,
-                              double bytes, SEXP release,
-                              std::vector<int64_t> dims, std::string dtype) {
-  return adopt_buffer(client, device, mem, bytes, release, dims, dtype,
-                      PJRT_HostBufferSemantics_kImmutableZeroCopy);
 }
 
 // Allocate a buffer with unspecified contents. On CPU, backs the buffer with
@@ -1108,36 +1103,6 @@ SEXP impl_test_adopted_release() {
 
 // [[Rcpp::export()]]
 int impl_test_adopted_live() { return test_adopted_live.load(); }
-
-// Test-only: a pointer `offset` bytes into `mem` that owns nothing.
-// [[Rcpp::export()]]
-SEXP impl_test_adopted_offset(SEXP mem, int offset) {
-  return R_MakeExternalPtr(static_cast<char *>(R_ExternalPtrAddr(mem)) + offset,
-                           R_NilValue, mem);
-}
-
-// Test-only: the address held by an external pointer, or of a buffer's storage.
-// [[Rcpp::export()]]
-double impl_test_address(SEXP x) {
-  if (rpjrt::is_buffer(x)) {
-    return static_cast<double>(rpjrt::as_buffer(x)->address());
-  }
-  return static_cast<double>(
-      reinterpret_cast<std::uintptr_t>(R_ExternalPtrAddr(x)));
-}
-
-// Test-only: adoption under semantics where XLA copies, the one way to reach
-// the check that refuses a copy.
-// [[Rcpp::export()]]
-SEXP impl_test_client_buffer_adopt_copied(Rcpp::XPtr<rpjrt::PJRTClient> client,
-                                          Rcpp::XPtr<rpjrt::PJRTDevice> device,
-                                          SEXP mem, double bytes, SEXP release,
-                                          std::vector<int64_t> dims,
-                                          std::string dtype) {
-  return adopt_buffer(
-      client, device, mem, bytes, release, dims, dtype,
-      PJRT_HostBufferSemantics_kImmutableUntilTransferCompletes);
-}
 
 static std::string device_to_string(PJRT_Device *device, PJRT_Api *api) {
   PJRT_Device_GetDescription_Args desc_args{};
