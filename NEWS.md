@@ -1,6 +1,7 @@
-# pjrt 0.7.0.9101 (belian-earth build)
+# pjrt 0.7.0.9102 (belian-earth build)
 
-pjrt 0.7.0 with two features proposed to r-xla/pjrt (#326, #327).
+pjrt 0.7.0 with `pjrt_buffer_delete()` (r-xla/pjrt#326) and a C interface
+for other packages, in place of `pjrt_buffer_adopt()` (#327).
 
 * New `pjrt_buffer_delete()` frees a buffer's memory now, through
   `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
