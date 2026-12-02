@@ -5,6 +5,12 @@ pjrt 0.7.0 with two features proposed to r-xla/pjrt (#326, #327).
 * New `pjrt_buffer_delete()` frees a buffer's memory now, through
   `PJRT_Buffer_Delete`, instead of when R collects the buffer. Any later use of
   the buffer, including serializing it in format version 3, is an error.
+* A C interface for other packages' native code, in
+  `inst/include/pjrt/api.h` (`LinkingTo: pjrt`). It gives the PJRT C API,
+  client and device behind pjrt's objects, and wraps a `PJRT_Buffer` that the
+  caller made through that API in a pjrt buffer object. A package can then
+  make buffers over memory it manages itself, such as zero-copy views of its
+  own host memory, without pjrt holding that memory.
 
 # pjrt 0.7.0
 

@@ -293,6 +293,18 @@ get_svd_handler_cuda <- function() {
     .Call(`_pjrt_get_svd_handler_cuda`)
 }
 
+impl_capi_versions <- function() {
+    .Call(`_pjrt_impl_capi_versions`)
+}
+
+impl_capi_errors <- function(client, other) {
+    .Call(`_pjrt_impl_capi_errors`, client, other)
+}
+
+impl_capi_buffer_f32 <- function(client, device, data, dims) {
+    .Call(`_pjrt_impl_capi_buffer_f32`, client, device, data, dims)
+}
+
 impl_tree_build <- function(x, is_leaf = NULL) {
     .Call(`_pjrt_impl_tree_build`, x, is_leaf)
 }
