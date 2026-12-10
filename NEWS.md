@@ -1,4 +1,7 @@
-# pjrt (development version)
+# pjrt 0.8.0.9101 (belian-earth build)
+
+r-xla/pjrt `develop` at 0371124 with the C interface (r-xla/pjrt#329) and
+`pjrt_buffer_delete()` (#326).
 
 ## Breaking changes
 
